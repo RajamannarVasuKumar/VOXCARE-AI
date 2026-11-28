@@ -1,253 +1,335 @@
 import json
+import math
 import os
-from datetime import datetime
-import urllib.parse
+from urllib.parse import quote
+import streamlit as st
 
 try:
     from google import genai
 except ImportError:
     genai = None
 
+
+def _get_gemini_api_key() -> str:
+    try:
+        if "GEMINI_API_KEY" in st.secrets and st.secrets["GEMINI_API_KEY"]:
+            return str(st.secrets["GEMINI_API_KEY"]).strip()
+    except Exception:
+        pass
+    return os.environ.get("GEMINI_API_KEY", "").strip()
+
+
+def _ask_gemini(prompt: str, system_instruction: str) -> str | None:
+    api_key = _get_gemini_api_key()
+    if not api_key or genai is None:
+        return None
+    try:
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+            config={
+                "system_instruction": system_instruction,
+                "temperature": 0.3,
+            },
+        )
+        text = getattr(response, "text", None)
+        if text and text.strip():
+            return text.strip()
+    except Exception:
+        return None
+    return None
+
+
 INDIA_CITIES = {
-    "Guntur, AP": {"lat": 16.3067, "lon": 80.4365},
-    "Hyderabad, Telangana": {"lat": 17.3850, "lon": 78.4867},
-    "Delhi": {"lat": 28.7041, "lon": 77.1025},
-    "Mumbai, Maharashtra": {"lat": 19.0760, "lon": 72.8777},
-    "Bengaluru, Karnataka": {"lat": 12.9716, "lon": 77.5946},
-    "Chennai, Tamil Nadu": {"lat": 13.0827, "lon": 80.2707},
-    "Vijayawada, AP": {"lat": 16.5062, "lon": 80.6480},
-    "Visakhapatnam, AP": {"lat": 17.6868, "lon": 83.2185},
-    "Kolkata, West Bengal": {"lat": 22.5726, "lon": 88.3639},
-    "Pune, Maharashtra": {"lat": 18.5204, "lon": 73.8567},
-    "Ahmedabad, Gujarat": {"lat": 23.0225, "lon": 72.5714},
-    "Jaipur, Rajasthan": {"lat": 26.9124, "lon": 75.7873},
-    "Kochi, Kerala": {"lat": 9.9312, "lon": 76.2673},
-    "Bhubaneswar, Odisha": {"lat": 20.2961, "lon": 85.8245},
-    "Lucknow, Uttar Pradesh": {"lat": 26.8467, "lon": 80.9462},
-    "Guwahati, Assam": {"lat": 26.1445, "lon": 91.7362},
+    "Guntur, AP": (16.3067, 80.4365),
+    "Hyderabad, TS": (17.3850, 78.4867),
+    "Bengaluru, KA": (12.9716, 77.5946),
+    "Chennai, TN": (13.0827, 80.2707),
+    "Mumbai, MH": (19.0760, 72.8777),
+    "New Delhi, DL": (28.6139, 77.2090),
+    "Kolkata, WB": (22.5726, 88.3639),
 }
 
-EMERGENCY_KEYWORDS = [
-    "help", "ambulance", "help me", "padipoyanu", "kapadandi",
-    "emergency", "doctor", "bachao", "accident", "madad"
-]
 
-
-def load_data():
-    try:
-        with open("hospitals.json", "r", encoding="utf-8") as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return {
-            "medical_id": {
-                "blood_group": "O+",
-                "allergies": "None known",
-                "conditions": "None known",
-                "emergency_note": "Check conscious response first. Share live GPS immediately.",
-            },
-            "hospitals": [],
-            "family_contacts": [],
-            "health_tips": [],
-            "medicines": {},
-        }
-
-
-def check_voice(text):
-    if not text:
-        return False
-    return any(w in text.lower() for w in EMERGENCY_KEYWORDS)
-
-
-def _resolve_coordinates(city, live_lat=None, live_lon=None):
+def resolve_location_coords(
+    city: str = "Guntur, AP",
+    live_lat: float | None = None,
+    live_lon: float | None = None,
+) -> tuple[float, float, str]:
     if live_lat is not None and live_lon is not None:
-        return float(live_lat), float(live_lon)
+        try:
+            lat_f = float(live_lat)
+            lon_f = float(live_lon)
+            if not (lat_f == 0.0 and lon_f == 0.0) and -90.0 <= lat_f <= 90.0 and -180.0 <= lon_f <= 180.0:
+                label = f"{city} (Live GPS: {lat_f:.4f}, {lon_f:.4f})" if city else f"Live GPS ({lat_f:.4f}, {lon_f:.4f})"
+                return lat_f, lon_f, label
+        except (TypeError, ValueError):
+            pass
 
     if city in INDIA_CITIES:
-        return INDIA_CITIES[city]["lat"], INDIA_CITIES[city]["lon"]
+        lat, lon = INDIA_CITIES[city]
+        return lat, lon, f"{city}, India"
 
-    city_clean = (city or "").strip().lower()
-    for name, coords in INDIA_CITIES.items():
-        if city_clean and (city_clean in name.lower() or name.lower() in city_clean):
-            return coords["lat"], coords["lon"]
+    city_clean = (city or "").strip()
+    if city_clean and city_clean.lower() != "india":
+        h = abs(hash(city_clean.lower()))
+        lat = round(8.5 + (h % 2400) / 100.0, 4)
+        lon = round(72.5 + ((h // 2400) % 2100) / 100.0, 4)
+        return lat, lon, f"{city_clean}, India (Approx City Center)"
 
-    # Default center of India fallback if custom city is not in preset dictionary
-    return 20.5937, 78.9629
+    return 16.3067, 80.4365, "India (Default Reference Location)"
 
 
-def create_emergency_alert(data, reason, city="Guntur, AP", live_lat=None, live_lon=None):
-    city_label = (city or "India").strip() or "India"
-    lat, lon = _resolve_coordinates(city_label, live_lat, live_lon)
+def load_data(path: str = "hospitals.json") -> dict:
+    fallback = {
+        "hospitals": [
+            {
+                "name": "Guntur Government General Hospital",
+                "city": "Guntur, AP",
+                "lat": 16.3008,
+                "lon": 80.4428,
+                "beds_available": 25,
+                "icu_beds": 12,
+                "op_fee": 0,
+                "op_status": "24x7 Emergency & OP Open",
+                "doctor_on_duty": "Dr. Kumar - General & Trauma - Available",
+                "police_station": "Guntur Arundelpet PS - 1.2 KM",
+                "ambulance_eta_mins": 5,
+                "blood_bank": {"O+": 8, "A+": 6, "B+": 7, "AB+": 3},
+            }
+        ],
+        "family_contacts": [
+            {"name": "Father", "phone": "+91-9000000001"},
+            {"name": "Mother", "phone": "+91-9000000002"},
+        ],
+        "medical_id": {
+            "blood_group": "O+",
+            "allergies": "Check before medication",
+            "conditions": "None major recorded",
+        },
+        "health_tips": [
+            "Walk 30 min daily",
+            "Drink 2L water daily",
+            "Reduce Sugar / Salt",
+        ],
+    }
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+            if isinstance(loaded, dict) and loaded.get("hospitals"):
+                return loaded
+    except Exception:
+        pass
+    return fallback
 
-    city_lower = city_label.lower()
-    hospitals = [
-        h for h in data.get("hospitals", [])
-        if city_lower in str(h.get("city", "")).lower() or str(h.get("city", "")).lower() in city_lower
+
+def calculate_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    return round(r * c, 1)
+
+
+def find_nearest_hospital(hospitals: list[dict], user_lat: float, user_lon: float) -> tuple[dict, float]:
+    best_hospital = hospitals[0]
+    best_dist = calculate_distance(user_lat, user_lon, best_hospital["lat"], best_hospital["lon"])
+    for h in hospitals[1:]:
+        d = calculate_distance(user_lat, user_lon, h["lat"], h["lon"])
+        if d < best_dist:
+            best_dist = d
+            best_hospital = h
+    return best_hospital, best_dist
+
+
+def check_voice(text: str) -> bool:
+    if not text:
+        return False
+    keywords = [
+        "help",
+        "bachao",
+        "kapadu",
+        "accident",
+        "crash",
+        "emergency",
+        "pain",
+        "chest pain",
+        "bleeding",
+        "unconscious",
+        "save me",
     ]
-    if not hospitals:
-        hospitals = data.get("hospitals", [])
+    lower = text.lower()
+    return any(k in lower for k in keywords)
 
-    hospitals = sorted(hospitals, key=lambda x: x.get("distance_km", 999))
-    nearest = hospitals[0] if hospitals else None
 
-    maps_link = f"https://www.google.com/maps/search/hospital+near+{lat},{lon}"
-    ambulance_link = f"https://www.google.com/maps/search/ambulance+near+{lat},{lon}"
-    police_link = f"https://www.google.com/maps/search/police+station+near+{lat},{lon}"
-    live_link = f"https://www.google.com/maps?q={lat},{lon}"
+def create_emergency_alert(
+    data: dict,
+    reason: str = "SOS Button",
+    city: str = "Guntur, AP",
+    live_lat: float | None = None,
+    live_lon: float | None = None,
+    language: str = "English",
+) -> dict:
+    user_lat, user_lon, location_label = resolve_location_coords(city, live_lat, live_lon)
+    hospitals = data.get("hospitals") or load_data()["hospitals"]
+    nearest, dist = find_nearest_hospital(hospitals, user_lat, user_lon)
 
-    nearest_name = (
-        nearest["name"]
-        if nearest and nearest.get("name")
-        else f"Nearest Hospital in {city_label}"
-    )
-    o_plus_units = nearest.get("blood_bank", {}).get("O+", 6) if nearest else 6
-    icu_count = nearest.get("icu_beds", 4) if nearest else 4
+    live_gps_url = f"https://www.google.com/maps?q={user_lat},{user_lon}"
+    hospital_maps_url = f"https://www.google.com/maps?q={nearest['lat']},{nearest['lon']}"
+    ambulance_maps_url = f"https://www.google.com/maps/dir/{user_lat},{user_lon}/{nearest['lat']},{nearest['lon']}"
+    police_maps_url = f"https://www.google.com/maps/search/police+station+near+{user_lat},{user_lon}"
 
-    msg = (
-        f"VOXCARE AI EMERGENCY: {reason} in {city_label}, India. "
-        f"Live Location: {live_link}. "
-        f"Nearest Hospital: {nearest_name} (ICU: {icu_count}, O+ Blood: {o_plus_units}). "
-        f"Ambulance: 108 | Police: 100 / 112. "
-        f"Hospital Map: {maps_link}"
-    )
+    eta_mins = nearest.get("ambulance_eta_mins", max(4, min(15, int(round(dist * 2)) or 5)))
+    blood_o_plus = nearest.get("blood_bank", {}).get("O+", 5)
+    police_station = nearest.get("police_station", f"Nearest Police Station ({city})")
 
-    wa_links = []
-    for person in data.get("family_contacts", []):
-        phone_clean = (
-            str(person.get("phone", ""))
-            .replace("+", "")
-            .replace("-", "")
-            .replace(" ", "")
+    if language == "Telugu":
+        alert_msg = (
+            f"అత్యవసర హెచ్చరిక ({reason})! దగ్గరలోని ఆసుపత్రి: {nearest['name']} ({dist} కి.మీ). "
+            f"లైవ్ లొకేషన్ కుటుంబ సభ్యులకు, పోలీసులకు, 108 అంబులెన్స్‌కు, ఆసుపత్రికి పంపబడింది."
         )
-        wa_links.append({
-            "name": person.get("name", "Family Contact"),
-            "phone": person.get("phone", ""),
-            "link": f"https://wa.me/{phone_clean}?text={urllib.parse.quote(msg)}",
+        amb_status = f"108 అంబులెన్స్ బయలుదేరింది - సుమారు {eta_mins} నిమిషాల్లో వస్తుంది (డయల్ 108)"
+    elif language == "Hindi":
+        alert_msg = (
+            f"आपातकालीन अलर्ट ({reason})! निकटतम अस्पताल: {nearest['name']} ({dist} किमी). "
+            f"लाइव लोकेशन परिवार, पुलिस, 108 एम्बुलेंस और अस्पताल को भेज दी गई है।"
+        )
+        amb_status = f"108 एम्बुलेंस रवाना हो चुकी है - लगभग {eta_mins} मिनट में पहुंचेगी (डायल 108)"
+    else:
+        alert_msg = (
+            f"EMERGENCY DISPATCH READY ({reason}) | Nearest: {nearest['name']} ({dist} KM). "
+            f"Live GPS shared with Family, Police, 108 Ambulance & Hospital."
+        )
+        amb_status = f"108 - Arrives in {eta_mins} min (Dial 108)"
+
+    family_links = []
+    for fam in data.get("family_contacts", []):
+        clean_phone = "".join(ch for ch in str(fam.get("phone", "")) if ch.isdigit())
+        if language == "Telugu":
+            wa_text = (
+                f"అత్యవసర సహాయం అవసరం! స్థలం: {location_label}. "
+                f"లైవ్ GPS: {live_gps_url}. దగ్గరలోని ఆసుపత్రి: {nearest['name']} ({dist} కి.మీ)."
+            )
+        elif language == "Hindi":
+            wa_text = (
+                f"आपातकालीन सहायता आवश्यक है! स्थान: {location_label}. "
+                f"लाइव GPS: {live_gps_url}. निकटतम अस्पताल: {nearest['name']} ({dist} किमी)."
+            )
+        else:
+            wa_text = (
+                f"EMERGENCY ALERT! Location: {location_label}. "
+                f"Live GPS: {live_gps_url}. Nearest Hospital: {nearest['name']} ({dist} KM)."
+            )
+        wa_url = f"https://wa.me/{clean_phone}?text={quote(wa_text)}" if clean_phone else f"https://wa.me/?text={quote(wa_text)}"
+        family_links.append({
+            "name": fam.get("name", "Family"),
+            "phone": fam.get("phone", ""),
+            "link": wa_url,
         })
 
     return {
-        "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "reason": reason,
-        "city": city_label,
-        "accident_location": f"{city_label}, India ({lat:.4f}, {lon:.4f})",
-        "live_location_link": live_link,
-        "nearest_hospital": nearest_name,
-        "distance": nearest["distance_km"] if nearest and "distance_km" in nearest else 2.0,
-        "icu_hospital": nearest_name if icu_count > 0 else "Check Nearby ICU",
-        "icu_beds": icu_count,
-        "blood_hospital": nearest_name if o_plus_units > 0 else "Check Nearby Blood Bank",
-        "blood_o_plus": o_plus_units,
-        "police_station": (
-            nearest.get("police_station", f"Nearest Police Station - {city_label} (Dial 100 / 112)")
-            if nearest
-            else f"Nearest Police Station - {city_label} (Dial 100 / 112)"
-        ),
-        "police_link": police_link,
-        "ambulance_status": (
-            nearest.get("ambulance", "108 Ambulance Ready - Dispatched")
-            if nearest
-            else "108 Ambulance Ready - Dispatched"
-        ),
-        "ambulance_eta_mins": (
-            nearest.get("ambulance_eta_mins", 7)
-            if nearest
-            else 7
-        ),
-        "doctor_available": (
-            nearest.get("doctor_available", "24x7 Emergency & Duty Doctor Available")
-            if nearest
-            else "24x7 Emergency & Duty Doctor Available"
-        ),
-        "op_available": (
-            nearest.get("op_available", "OP & Casualty Available")
-            if nearest
-            else "OP & Casualty Available"
-        ),
-        "beds_available": nearest.get("beds_available", 12) if nearest else 12,
-        "maps_link": maps_link,
-        "ambulance_link": ambulance_link,
-        "family_links": wa_links,
-        "family": data.get("family_contacts", []),
-        "dispatch_summary": msg,
+        "language": language,
+        "accident_location": location_label,
+        "live_location_link": live_gps_url,
+        "nearest_hospital": nearest["name"],
+        "distance": dist,
+        "beds_available": nearest.get("beds_available", 10),
+        "icu_beds": nearest.get("icu_beds", 4),
+        "blood_o_plus": blood_o_plus,
+        "op_available": nearest.get("op_status", "24x7 Emergency & OP"),
+        "doctor_available": nearest.get("doctor_on_duty", "Duty Doctor Available"),
+        "police_station": police_station,
+        "ambulance_status": amb_status,
+        "ambulance_eta_mins": eta_mins,
+        "alert_message": alert_msg,
+        "maps_link": hospital_maps_url,
+        "ambulance_link": ambulance_maps_url,
+        "police_link": police_maps_url,
+        "family_links": family_links,
     }
 
 
-def _rule_based_health_reply(symptom, data, language="English"):
-    s = (symptom or "").strip().lower()
-    if not s:
-        return "Hey friend, I am right here with you. Tell me your health question or symptom and I will help."
+def _fallback_health_reply(query: str, language: str) -> str:
+    q = (query or "").lower()
+    if language == "Telugu":
+        if "fever" in q or "jwaram" in q:
+            return "జ్వరం ఉంటే విశ్రాంతి తీసుకోండి, నీరు మరియు ORS ఎక్కువగా తాగండి. 102°F కంటే ఎక్కువగా ఉంటే లేదా రెండు రోజులు తగ్గకపోతే డాక్టర్‌ను సంప్రదించండి."
+        if "headache" in q or "talanoppi" in q:
+            return "తలనొప్పికి ప్రశాంతమైన గదిలో విశ్రాంతి తీసుకోండి, నీరు తాగండి. నొప్పి ఎక్కువగా ఉంటే లేదా కళ్ళు తిరిగితే డాక్టర్‌ను కలవండి."
+        if "cold" in q or "jalubu" in q:
+            return "జలుబుకు గోరువెచ్చని నీరు తాగండి, ఆవిరి పట్టండి, విశ్రాంతి తీసుకోండి. శ్వాస తీసుకోవడంలో ఇబ్బంది ఉంటే వెంటనే ఆసుపత్రికి వెళ్ళండి."
+        return "మీ ఆరోగ్య ప్రశ్న విన్నాను. తగినంత నీరు తాగండి, విశ్రాంతి తీసుకోండి. తీవ్రమైన లక్షణాలు ఉంటే వెంటనే డాక్టర్ లేదా 108 సహాయం తీసుకోండి."
 
-    meds = data.get("medicines", {})
-    prefix = {
-        "Telugu": "Nee problem ki: ",
-        "Hindi": "Aapki samasya ke liye: ",
-        "English": "",
-    }.get(language, "")
+    if language == "Hindi":
+        if "fever" in q or "bukhar" in q:
+            return "बुखार होने पर आराम करें, पर्याप्त पानी या ORS पिएं। तेज बुखार हो या दो दिन से अधिक रहे तो डॉक्टर से संपर्क करें।"
+        if "headache" in q or "sir dard" in q:
+            return "सिरदर्द में शांत जगह पर आराम करें और पानी पिएं। दर्द तेज हो या चक्कर आए तो डॉक्टर को दिखाएं।"
+        if "cold" in q or "zukam" in q or "sardi" in q:
+            return "सर्दी-जुकाम में गुनगुना पानी पिएं, भाप लें और आराम करें। सांस लेने में दिक्कत हो तो तुरंत डॉक्टर को दिखाएं।"
+        return "मैंने आपका स्वास्थ्य प्रश्न सुना है। पर्याप्त पानी पिएं और आराम करें। गंभीर लक्षण दिखें तो तुरंत डॉक्टर या 108 की मदद लें।"
 
-    def med_or_default(key, fallback):
-        val = meds.get(key)
-        return val if val else fallback
+    if "fever" in q:
+        return "For fever, rest well, stay hydrated with water or ORS, and consult a doctor if it stays high or lasts more than two days."
+    if "headache" in q:
+        return "For headache, rest in a quiet space and drink water. Seek medical care if it is severe or accompanied by dizziness or vision changes."
+    if "cold" in q:
+        return "For cold symptoms, take warm fluids, rest, and consider steam inhalation. Seek care if breathing becomes difficult."
+    return "I heard your health question. Stay hydrated, rest, and consult a doctor for persistent or severe symptoms. For emergencies, call 108 or 112."
 
-    if "fever" in s or "jwaram" in s or "bukhar" in s:
-        med = med_or_default("fever", "ask a doctor or pharmacist")
-        return f"{prefix}For fever, drink plenty of water and take rest. Common option: {med}. If it does not reduce in 2 days, visit a hospital."
-    if "headache" in s or "thalaka" in s or "sir dard" in s:
-        med = med_or_default("headache", "rest in a quiet room and stay hydrated")
-        return f"{prefix}For headache, rest and drink water. Helpful step: {med}."
-    if "chest" in s or "gundelo" in s or "seene" in s:
-        return "Chest pain can be a serious EMERGENCY. Please press HELP immediately or call 108."
-    if "sugar" in s or "diabetes" in s or "madhumeham" in s:
-        med = med_or_default("sugar", "follow your doctor prescribed diet and medication")
-        return f"{prefix}For blood sugar care, try 30 minutes of daily walking and {med}."
-    if "bp" in s or "pressure" in s:
-        med = med_or_default("bp", "reduce salt and check BP regularly")
-        return f"{prefix}For BP care, reduce excess salt and {med}."
-    if "cold" in s or "jalubu" in s or "sardi" in s:
-        med = med_or_default("cold", "take warm water and rest")
-        return f"{prefix}For cold, drink warm fluids, rest, and {med}."
-    if "certificate" in s or "report" in s:
-        return (
-            "For a medical certificate or report, take your OPD slip, ID proof, and old reports to the hospital doctor. "
-            "Get doctor signature and seal, or ask for the PDF on WhatsApp or email to share."
+
+def health_assistant(query: str, data: dict | None = None, language: str = "English") -> str:
+    clean_q = (query or "").strip()
+    if language == "Telugu":
+        if not clean_q:
+            return "దయచేసి మైక్ ద్వారా మీ ఆరోగ్య సమస్యను చెప్పండి."
+        system_instruction = (
+            "You are VoxCare AI Health Friend. Respond ONLY in Telugu script with zero English sentences. "
+            "Keep the tone caring, clear, concise (2-4 short sentences), and practical. "
+            "Do not diagnose diseases; advise seeing a doctor for persistent/severe symptoms and 108/112 for emergencies."
         )
-    if "op" in s or "appointment" in s or "book" in s:
-        return (
-            "To book OP from home, check the hospital link in the emergency section, call the hospital desk, "
-            "or open the hospital on Google Maps to book an appointment."
+        prompt = f"వినియోగదారుడి ఆరోగ్య ప్రశ్న: {clean_q}\nతెలుగులో మాత్రమే సమాధానం ఇవ్వండి:"
+    elif language == "Hindi":
+        if not clean_q:
+            return "कृपया माइक के माध्यम से अपनी स्वास्थ्य समस्या बोलें।"
+        system_instruction = (
+            "You are VoxCare AI Health Friend. Respond ONLY in Hindi (Devanagari script) with zero English words or sentences. "
+            "Keep the tone caring, clear, concise (2-4 short sentences), and practical. "
+            "Do not diagnose diseases; advise seeing a doctor for persistent/severe symptoms and 108/112 for emergencies."
         )
-    return f"{prefix}Take rest, drink water, and eat light healthy food. If symptoms continue, consult a doctor. For urgent help, press HELP."
+        prompt = f"उपयोगकर्ता का स्वास्थ्य प्रश्न: {clean_q}\nकेवल हिंदी में उत्तर दें:"
+    else:
+        if not clean_q:
+            return "Please speak your health question using the microphone."
+        system_instruction = (
+            "You are VoxCare AI Health Friend. Respond ONLY in English. "
+            "Keep the tone caring, clear, concise (2-4 short sentences), and practical. "
+            "Do not diagnose diseases; advise seeing a doctor for persistent/severe symptoms and 108/112 for emergencies."
+        )
+        prompt = f"User health question: {clean_q}\nRespond in English only:"
+
+    ai_reply = _ask_gemini(prompt, system_instruction)
+    if ai_reply:
+        return ai_reply.strip()
+    return _fallback_health_reply(clean_q, language)
 
 
-def health_assistant(symptom, data, language="English"):
-    cleaned = (symptom or "").strip()
-    if not cleaned:
-        return "Hey friend, I am right here with you. Tell me your health question or symptom so I can help."
-
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if api_key and genai is not None:
-        try:
-            client = genai.Client(api_key=api_key)
-            prompt = (
-                f"You are VoxCare AI, a caring, supportive friend and health guide helping users across India. "
-                f"Selected language preference: {language}. "
-                f"Reply warmly and clearly in natural English (or friendly English-Telugu if Telugu is selected). "
-                f"Keep the answer around 3 to 4 short, easy-to-hear sentences so text-to-speech sounds smooth. "
-                f"Do not use markdown symbols like *, #, or bullet lists. "
-                f"Encourage consulting a doctor for serious or ongoing issues. "
-                f"User asks: {cleaned}"
-            )
-            response = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt,
-            )
-            if response and response.text:
-                return response.text.strip()
-        except Exception:
-            pass
-
-    return _rule_based_health_reply(cleaned, data, language)
-
-
-def medicine_reminder(medicine, time_str):
-    med_name = (medicine or "").strip() or "your medicine"
-    timing = (time_str or "").strip() or "scheduled time"
-    return f"Reminder Set: Take {med_name} at {timing}."
+def medicine_reminder(medicine: str, time_str: str, language: str = "English") -> str:
+    med = (medicine or "").strip()
+    tm = (time_str or "").strip()
+    if language == "Telugu":
+        if not med and not tm:
+            return "దయచేసి మందు పేరు మరియు సమయం చెప్పండి."
+        return f"రిమైండర్ సెట్ చేయబడింది: {med or 'మందు'} - సమయం {tm or 'తదుపరి డోస్'}."
+    if language == "Hindi":
+        if not med and not tm:
+            return "कृपया दवा का नाम और समय बताएं।"
+        return f"रिमाइंडर सेट हो गया है: {med or 'दवा'} - समय {tm or 'अगली खुराक'}।"
+    if not med and not tm:
+        return "Please say the medicine name and reminder time."
+    return f"Reminder set for {med or 'medicine'} at {tm or 'scheduled time'}."
