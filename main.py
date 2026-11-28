@@ -1,4 +1,3 @@
-import json
 import time
 import streamlit as st
 import streamlit.components.v1 as components
@@ -105,7 +104,6 @@ def speak_text(text: str, lang_label: str = "English"):
 
 
 def voice_to_text_widget(button_label: str, lang_label: str, component_key: str) -> str:
-    """Voice-only mic input using browser SpeechRecognition with automatic text transcription."""
     locale = LANG_LOCALE_MAP.get(lang_label, "en-IN")
     html_code = f"""
     <div style="font-family: sans-serif; margin-bottom: 8px;">
@@ -169,8 +167,15 @@ def voice_to_text_widget(button_label: str, lang_label: str, component_key: str)
     return (raw_val or "").strip()
 
 
-def render_alert_details(alert: dict, med_id: dict, language: str = "English", show_ambulance_tracker: bool = True):
-    st.error(alert["alert_message"])
+def trigger_alert_safe(data: dict, reason: str, city: str, live_lat, live_lon, language: str) -> dict:
+    try:
+        return create_emergency_alert(data, reason, city, live_lat, live_lon, language)
+    except TypeError:
+        return create_emergency_alert(data, reason, city, live_lat, live_lon)
+
+
+def render_alert_details(alert: dict, med_id: dict, show_ambulance_tracker: bool = True):
+    st.error(alert.get("alert_message", f"EMERGENCY ALERT ACTIVE | Nearest Hospital: {alert['nearest_hospital']} ({alert['distance']} KM)"))
     st.markdown("**Live GPS Location Dispatched To: Family, Police Station, Ambulance (108), Nearest Hospital**")
     st.write(f"- **Accident Live GPS:** {alert['live_location_link']} ({alert['accident_location']})")
     st.write(f"- **Police Station:** {alert['police_station']} (Emergency Dial: 100 / 112)")
@@ -244,30 +249,30 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-language = st.selectbox("Select Language", ["English", "Telugu", "Hindi"])
+language = st.selectbox("Select Language", ["English", "Telugu", "Hindi"], key="lang_select")
 
 city_options = list(INDIA_CITIES.keys()) + ["Other Indian City (Type Any City / Town)"]
-selected_city_option = st.selectbox("Select Your City in India", city_options)
+selected_city_option = st.selectbox("Select Your City in India", city_options, key="city_select")
 
 if selected_city_option == "Other Indian City (Type Any City / Town)":
-    custom_city = st.text_input("Enter Your City & State in India (e.g., Visakhapatnam, AP or Kochi, Kerala)", value="India")
+    custom_city = st.text_input("Enter Your City & State in India (e.g., Visakhapatnam, AP or Kochi, Kerala)", value="India", key="custom_city_input")
     city = (custom_city or "").strip() or "India"
 else:
     city = selected_city_option
 
 col1, col2 = st.columns(2)
 with col1:
-    live_lat_val = st.number_input("Your Live Latitude (optional)", value=0.0, format="%.4f")
+    live_lat_val = st.number_input("Your Live Latitude (optional)", value=0.0, format="%.4f", key="live_lat_input")
 with col2:
-    live_lon_val = st.number_input("Your Live Longitude (optional)", value=0.0, format="%.4f")
+    live_lon_val = st.number_input("Your Live Longitude (optional)", value=0.0, format="%.4f", key="live_lon_input")
 
 live_lat = live_lat_val if live_lat_val != 0.0 else None
 live_lon = live_lon_val if live_lon_val != 0.0 else None
 
 st.markdown("---")
 st.markdown("### 🆘 EMERGENCY? PRESS HERE - 1 CLICK")
-if st.button("🆘 SOS - I AM IN EMERGENCY - HELP", type="primary"):
-    alert = create_emergency_alert(data, "SOS Button - 1 Click Emergency", city, live_lat, live_lon, language)
+if st.button("🆘 SOS - I AM IN EMERGENCY - HELP", type="primary", key="sos_main_btn"):
+    alert = trigger_alert_safe(data, "SOS Button - 1 Click Emergency", city, live_lat, live_lon, language)
     st.session_state.active_alert = alert
     if language == "Telugu":
         spoken = (
@@ -287,7 +292,7 @@ if st.button("🆘 SOS - I AM IN EMERGENCY - HELP", type="primary"):
     speak_text(spoken, language)
 
 if st.session_state.active_alert:
-    render_alert_details(st.session_state.active_alert, med_id, language=language, show_ambulance_tracker=True)
+    render_alert_details(st.session_state.active_alert, med_id, show_ambulance_tracker=True)
 
 st.markdown("---")
 
@@ -300,7 +305,7 @@ with tab1:
         "If unconscious or no reply in 10 seconds, auto emergency alerts prepare for Family, Police, Ambulance, and Hospital."
     )
 
-    if st.button("💥 Simulate Car Jerk / Crash (10s 'Are You Okay?' Check)"):
+    if st.button("💥 Simulate Car Jerk / Crash (10s 'Are You Okay?' Check)", key="crash_sim_btn"):
         st.session_state.crash_check_pending = True
         if language == "Telugu":
             speak_text("అకస్మాత్తుగా కుదుపు వచ్చింది! మీరు క్షేమంగా ఉన్నారా? 10 సెకన్లలో స్పందించండి.", language)
@@ -316,7 +321,7 @@ with tab1:
             timer_box.info(f"⏳ Consciousness Check: {sec} seconds remaining...")
             time.sleep(0.35)
         st.session_state.crash_check_pending = False
-        alert = create_emergency_alert(
+        alert = trigger_alert_safe(
             data,
             "Car Crash / Jerk - Unconscious or No Response in 10s",
             city,
@@ -339,13 +344,16 @@ with tab1:
         language,
         "emerg",
     )
-    fallback_emerg_audio = st.audio_input("Fallback Audio Recorder (If Browser Mic Not Supported)")
+    fallback_emerg_audio = st.audio_input(
+        "Fallback Audio Recorder (If Browser Mic Not Supported)",
+        key="emerg_audio_fallback",
+    )
 
     if spoken_emerg and spoken_emerg != st.session_state.last_processed_emerg_voice:
         st.session_state.last_processed_emerg_voice = spoken_emerg
         is_kw = check_voice(spoken_emerg)
         reason = f"Urgent Voice Keyword ({spoken_emerg})" if is_kw else f"Voice Alert ({spoken_emerg})"
-        alert = create_emergency_alert(data, reason, city, live_lat, live_lon, language)
+        alert = trigger_alert_safe(data, reason, city, live_lat, live_lon, language)
         st.session_state.active_alert = alert
         if language == "Telugu":
             spoken = f"{city} లో సహాయం సిద్ధమవుతోంది. అంబులెన్స్ సుమారు {alert['ambulance_eta_mins']} నిమిషాల్లో వస్తుంది."
@@ -357,10 +365,10 @@ with tab1:
         st.rerun()
 
     if fallback_emerg_audio is not None and not spoken_emerg:
-        if st.button("🚨 Trigger Emergency From Recorded Audio"):
-            alert = create_emergency_alert(data, "Voice Audio Emergency", city, live_lat, live_lon, language)
+        if st.button("🚨 Trigger Emergency From Recorded Audio", key="emerg_fallback_btn"):
+            alert = trigger_alert_safe(data, "Voice Audio Emergency", city, live_lat, live_lon, language)
             st.session_state.active_alert = alert
-            speak_text(alert["alert_message"], language)
+            speak_text(alert.get("alert_message", ""), language)
             st.rerun()
 
 with tab2:
@@ -372,7 +380,10 @@ with tab2:
         language,
         "health",
     )
-    fallback_health_audio = st.audio_input("Fallback Audio Recorder (If Browser Mic Not Supported)")
+    fallback_health_audio = st.audio_input(
+        "Fallback Audio Recorder (If Browser Mic Not Supported)",
+        key="health_audio_fallback",
+    )
 
     if spoken_health and spoken_health != st.session_state.last_processed_health_voice:
         st.session_state.last_processed_health_voice = spoken_health
@@ -385,7 +396,7 @@ with tab2:
         speak_text(reply, language)
 
     if fallback_health_audio is not None and not spoken_health:
-        if st.button("🔊 Respond to Recorded Health Audio"):
+        if st.button("🔊 Respond to Recorded Health Audio", key="health_fallback_btn"):
             reply = health_assistant("general health checkup and care", data, language)
             st.session_state.chat_history.append({
                 "you": "Recorded voice health question",
@@ -423,7 +434,7 @@ with tab2:
         st.write(f"- {tip}")
 
     st.markdown("**Upload Medical Report (PDF / Photo):**")
-    report = st.file_uploader("Upload Report", type=["pdf", "jpg", "png"])
+    report = st.file_uploader("Upload Report", type=["pdf", "jpg", "png"], key="medical_report_uploader")
     if report:
         if language == "Telugu":
             msg_rep = "రిపోర్ట్ అప్‌లోడ్ అయింది. డాక్టర్‌ను కలిసేటప్పుడు ఒరిజినల్ రిపోర్ట్ మరియు OPD స్లిప్ వెంట తీసుకెళ్ళండి."
@@ -440,4 +451,4 @@ with tab2:
         st.write(
             f"- **{h['name']}** ({h.get('city', '')}) — OP Fee: Rs.{h.get('op_fee', 200)} | "
             f"ICU: {h.get('icu_beds', 0)} | O+ Blood: {o_plus} | Beds: {h.get('beds_available', 0)}"
-)
+        )
