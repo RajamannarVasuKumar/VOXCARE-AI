@@ -1,0 +1,14 @@
+services:
+  voxcare-ai:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: voxcare-ai-app
+    ports:
+      - "8501:8501"
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - STREAMLIT_SERVER_HEADLESS=true
+    volumes:
+      - ./hospitals.json:/app/hospitals.json:ro
+    restart: unless-stopped
