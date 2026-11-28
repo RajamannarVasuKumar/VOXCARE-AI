@@ -1,3 +1,4 @@
+import json
 import time
 import streamlit as st
 import streamlit.components.v1 as components
@@ -12,15 +13,13 @@ from voxcare import (
 
 st.set_page_config(page_title="VOXCARE AI", page_icon="🚨", layout="centered")
 
-# --- Clean High-Level Theme & Cards ---
-st.markdown("""
+st.markdown(
+    """
 <style>
-    .stApp {
-        background: linear-gradient(180deg, #FFF7F7 0%, #FFFFFF 45%, #F8FAFC 100%);
-    }
-    .hero-box {
+    .main { background-color: #FFF5F5; }
+    .hero-card {
         background: #FFFFFF;
-        border: 1px solid #FECACA;
+        border: 1px solid #F3C6C6;
         border-left: 6px solid #D32F2F;
         border-radius: 16px;
         padding: 18px 20px;
@@ -32,43 +31,44 @@ st.markdown("""
         flex-wrap: wrap;
         gap: 8px;
         margin-top: 10px;
+        justify-content: center;
     }
-    .pill-badge {
-        background: #FEF2F2;
-        color: #991B1B;
-        border: 1px solid #FCA5A5;
+    .badge-pill {
+        background: #FFF0F0;
+        color: #9B1C1C;
+        border: 1px solid #F5C2C2;
         border-radius: 999px;
-        padding: 4px 12px;
+        padding: 4px 10px;
         font-size: 12px;
         font-weight: 600;
     }
     .chat-card {
         background: #FFFFFF;
-        border: 1px solid #E2E8F0;
-        border-radius: 14px;
-        padding: 14px 16px;
+        border: 1px solid #E5E7EB;
+        border-radius: 12px;
+        padding: 12px 14px;
         margin-bottom: 10px;
-        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
     }
     div.stButton > button {
         width: 100%;
         border-radius: 12px;
-        height: 52px;
-        font-size: 16px !important;
-        font-weight: 700;
+        height: 54px;
+        font-size: 17px !important;
+        font-weight: bold;
     }
     div[data-testid="stButton"] button[kind="primary"] {
-        background: linear-gradient(135deg, #DC2626 0%, #991B1B 100%) !important;
-        color: #FFFFFF !important;
-        height: 70px !important;
-        font-size: 21px !important;
-        border: 2px solid #7F1D1D;
-        box-shadow: 0 6px 18px rgba(220, 38, 38, 0.28);
+        background-color: #D32F2F !important;
+        color: white !important;
+        height: 72px !important;
+        font-size: 22px !important;
+        border: 2px solid #8E0000;
     }
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
-LANG_VOICE_MAP = {
+LANG_LOCALE_MAP = {
     "English": "en-IN",
     "Telugu": "te-IN",
     "Hindi": "hi-IN",
@@ -86,7 +86,7 @@ def speak_text(text: str, lang_label: str = "English"):
         .replace("*", "")
         .replace("#", "")
     )
-    voice_lang = LANG_VOICE_MAP.get(lang_label, "en-IN")
+    voice_lang = LANG_LOCALE_MAP.get(lang_label, "en-IN")
     js_code = f"""
     <script>
         (function() {{
@@ -94,7 +94,7 @@ def speak_text(text: str, lang_label: str = "English"):
                 window.speechSynthesis.cancel();
                 const msg = new SpeechSynthesisUtterance("{clean_text}");
                 msg.lang = "{voice_lang}";
-                msg.rate = 0.98;
+                msg.rate = 0.96;
                 msg.pitch = 1.0;
                 window.speechSynthesis.speak(msg);
             }}
@@ -104,46 +104,110 @@ def speak_text(text: str, lang_label: str = "English"):
     components.html(js_code, height=0)
 
 
-def render_alert_details(alert: dict, med_id: dict, show_ambulance_tracker: bool = True):
-    st.error(
-        f"🚨 EMERGENCY DISPATCH READY | Nearest: {alert['nearest_hospital']} ({alert['distance']} KM)"
-    )
+def voice_to_text_widget(button_label: str, lang_label: str, component_key: str) -> str:
+    """Voice-only mic input using browser SpeechRecognition with automatic text transcription."""
+    locale = LANG_LOCALE_MAP.get(lang_label, "en-IN")
+    html_code = f"""
+    <div style="font-family: sans-serif; margin-bottom: 8px;">
+        <button id="mic_btn_{component_key}" type="button" onclick="startVoxMic_{component_key}()"
+            style="width:100%; padding:14px; border-radius:12px; border:2px solid #D32F2F;
+                   background:#D32F2F; color:#FFFFFF; font-size:16px; font-weight:700; cursor:pointer;">
+            {button_label}
+        </button>
+        <div id="status_{component_key}" style="margin-top:8px; font-size:13px; color:#555;"></div>
+        <div id="transcript_{component_key}" style="margin-top:6px; padding:10px; border-radius:10px;
+             background:#FFF8F8; border:1px solid #F3C6C6; color:#111827; font-size:14px; min-height:20px;"></div>
+    </div>
+    <script>
+        function startVoxMic_{component_key}() {{
+            const statusEl = document.getElementById("status_{component_key}");
+            const outEl = document.getElementById("transcript_{component_key}");
+            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRec) {{
+                statusEl.innerText = "Browser voice recognition not supported here.";
+                return;
+            }}
+            const rec = new SpeechRec();
+            rec.lang = "{locale}";
+            rec.interimResults = true;
+            rec.maxAlternatives = 1;
+            statusEl.innerText = "Listening ({locale})... Speak now.";
+            rec.onresult = function(event) {{
+                let finalText = "";
+                let interimText = "";
+                for (let i = 0; i < event.results.length; i++) {{
+                    const t = event.results[i][0].transcript;
+                    if (event.results[i].isFinal) {{
+                        finalText += t + " ";
+                    }} else {{
+                        interimText += t;
+                    }}
+                }}
+                const combined = (finalText + interimText).trim();
+                outEl.innerText = combined;
+                if (finalText.trim().length > 0) {{
+                    const encoded = encodeURIComponent(finalText.trim());
+                    const url = new URL(window.parent.location.href);
+                    url.searchParams.set("vox_{component_key}", encoded);
+                    window.parent.history.replaceState({{}}, "", url.toString());
+                    statusEl.innerText = "Voice captured & transcribed automatically.";
+                }}
+            }};
+            rec.onerror = function(e) {{
+                statusEl.innerText = "Mic error: " + (e.error || "permission or audio issue");
+            }};
+            rec.start();
+        }}
+    </script>
+    """
+    components.html(html_code, height=130)
+
+    param_name = f"vox_{component_key}"
+    raw_val = st.query_params.get(param_name)
+    if isinstance(raw_val, list):
+        raw_val = raw_val[0] if raw_val else ""
+    return (raw_val or "").strip()
+
+
+def render_alert_details(alert: dict, med_id: dict, language: str = "English", show_ambulance_tracker: bool = True):
+    st.error(alert["alert_message"])
+    st.markdown("**Live GPS Location Dispatched To: Family, Police Station, Ambulance (108), Nearest Hospital**")
+    st.write(f"- **Accident Live GPS:** {alert['live_location_link']} ({alert['accident_location']})")
+    st.write(f"- **Police Station:** {alert['police_station']} (Emergency Dial: 100 / 112)")
+    st.write(f"- **Ambulance Status:** {alert['ambulance_status']}")
+    st.write(f"- **On-Duty Doctor:** {alert['doctor_available']}")
 
     m1, m2, m3 = st.columns(3)
-    with m1:
-        st.metric("ICU Beds", alert["icu_beds"])
-    with m2:
-        st.metric("Blood O+", alert["blood_o_plus"])
-    with m3:
-        st.metric("Ambulance ETA", f"~{alert.get('ambulance_eta_mins', 6)}m")
-
-    st.write(f"📍 **Accident Location:** {alert['accident_location']}")
-    st.write(f"🔗 **Live GPS Link:** {alert['live_location_link']}")
-    st.write(f"🚓 **Police Station:** {alert['police_station']} (Dial 100 / 112)")
-    st.write(f"🚑 **Ambulance:** {alert['ambulance_status']} (Dial 108)")
-    st.write(
-        f"🏥 **Hospital Status:** Beds: {alert['beds_available']} | "
-        f"Doctor: {alert['doctor_available']} | OP: {alert['op_available']}"
-    )
+    m1.metric("ICU Beds", alert["icu_beds"])
+    m2.metric("Blood O+", alert["blood_o_plus"])
+    m3.metric("Ambulance ETA", f"~{alert['ambulance_eta_mins']}m")
 
     st.info(
-        f"🪪 **Medical ID:** Blood Group: {med_id.get('blood_group', 'O+')} | "
+        f"Hospital Status: Beds: {alert['beds_available']} | Doctor: {alert['doctor_available']} | OP: {alert['op_available']}"
+    )
+
+    st.markdown("**Medical ID (Golden Hour Info):**")
+    st.info(
+        f"Medical ID: Blood Group: {med_id.get('blood_group', 'O+')} | "
         f"Allergies: {med_id.get('allergies', 'Check before medication')} | "
         f"Notes: {med_id.get('conditions', 'None major recorded')}"
     )
 
     if show_ambulance_tracker:
-        st.markdown("#### 🚑 Ambulance Live Tracker (Conscious Victim View)")
+        st.markdown("### 🚑 Ambulance Live Location Tracker (Conscious Victim View)")
         eta = alert.get("ambulance_eta_mins", 6)
-        st.success(f"Status: En Route | Estimated Arrival: ~{eta} minutes | Flow: Alert -> Dispatched -> Approaching")
-        st.progress(68)
+        st.success(
+            f"Status: En Route | Estimated Arrival: ~{eta} minutes | "
+            f"Flow: Alert -> Dispatched -> Approaching"
+        )
+        st.progress(65)
 
     st.link_button("📍 Open Live GPS Location", alert["live_location_link"])
     st.link_button("🏥 Nearest Hospital Maps", alert["maps_link"])
     st.link_button("🚑 Ambulance Route Maps", alert["ambulance_link"])
     st.link_button("🚓 Police Station Maps", alert["police_link"])
 
-    st.markdown("**📲 Instant Family Alert (WhatsApp Live Location):**")
+    st.markdown("**Instant Family Alert (WhatsApp Live Location):**")
     for f in alert.get("family_links", []):
         st.link_button(f"Alert {f['name']} ({f['phone']})", f["link"])
 
@@ -154,24 +218,31 @@ if "active_alert" not in st.session_state:
     st.session_state.active_alert = None
 if "crash_check_pending" not in st.session_state:
     st.session_state.crash_check_pending = False
+if "last_processed_health_voice" not in st.session_state:
+    st.session_state.last_processed_health_voice = ""
+if "last_processed_emerg_voice" not in st.session_state:
+    st.session_state.last_processed_emerg_voice = ""
 
 data = load_data()
 med_id = data.get("medical_id", {})
 
-st.markdown("""
-<div class="hero-box">
-    <h1 style="text-align: center; color: #B91C1C; margin: 0;">🚨 VOXCARE AI</h1>
-    <p style="text-align: center; font-size: 16px; color: #334155; margin: 6px 0 0 0;">
+st.markdown(
+    """
+<div class="hero-card">
+    <h1 style="text-align: center; color: #D32F2F; margin: 0;">🚨 VOXCARE AI</h1>
+    <p style="text-align: center; font-size: 16px; color: #374151; margin: 6px 0 0 0;">
         India-Wide Voice Health Friend &amp; 3rd-Person Accident Guardian
     </p>
     <div class="badge-row">
-        <span class="pill-badge">🇮🇳 India-Wide Any City</span>
-        <span class="pill-badge">🎙️ Voice + Screen Text</span>
-        <span class="pill-badge">📍 Live GPS + Maps</span>
-        <span class="pill-badge">🚑 Primary Helpline: 108 / 112</span>
+        <span class="badge-pill">🇮🇳 India-Wide Any City</span>
+        <span class="badge-pill">🎙️ Voice Only + Screen Text</span>
+        <span class="badge-pill">📍 Live GPS + Maps</span>
+        <span class="badge-pill">🚑 Primary Helpline: 108 / 112</span>
     </div>
 </div>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
 language = st.selectbox("Select Language", ["English", "Telugu", "Hindi"])
 
@@ -179,48 +250,64 @@ city_options = list(INDIA_CITIES.keys()) + ["Other Indian City (Type Any City / 
 selected_city_option = st.selectbox("Select Your City in India", city_options)
 
 if selected_city_option == "Other Indian City (Type Any City / Town)":
-    custom_city = st.text_input("Enter Your City & State in India", value="Visakhapatnam, AP")
+    custom_city = st.text_input("Enter Your City & State in India (e.g., Visakhapatnam, AP or Kochi, Kerala)", value="India")
     city = (custom_city or "").strip() or "India"
 else:
     city = selected_city_option
 
-c1, c2 = st.columns(2)
-with c1:
-    live_lat_val = st.number_input("Live Latitude (optional)", value=0.0, format="%.4f")
-with c2:
-    live_lon_val = st.number_input("Live Longitude (optional)", value=0.0, format="%.4f")
+col1, col2 = st.columns(2)
+with col1:
+    live_lat_val = st.number_input("Your Live Latitude (optional)", value=0.0, format="%.4f")
+with col2:
+    live_lon_val = st.number_input("Your Live Longitude (optional)", value=0.0, format="%.4f")
 
 live_lat = live_lat_val if live_lat_val != 0.0 else None
 live_lon = live_lon_val if live_lon_val != 0.0 else None
 
 st.markdown("---")
-st.markdown("### 🆘 EMERGENCY? PRESS HERE — 1 CLICK")
+st.markdown("### 🆘 EMERGENCY? PRESS HERE - 1 CLICK")
 if st.button("🆘 SOS - I AM IN EMERGENCY - HELP", type="primary"):
-    alert = create_emergency_alert(data, "SOS Button - 1 Click Emergency", city, live_lat, live_lon)
+    alert = create_emergency_alert(data, "SOS Button - 1 Click Emergency", city, live_lat, live_lon, language)
     st.session_state.active_alert = alert
-    spoken = (
-        f"Emergency alert activated in {city}! Nearest hospital is {alert['nearest_hospital']}. "
-        f"Ambulance estimated arrival is {alert['ambulance_eta_mins']} minutes."
-    )
+    if language == "Telugu":
+        spoken = (
+            f"{city} లో అత్యవసర హెచ్చరిక మొదలైంది. దగ్గరలోని ఆసుపత్రి {alert['nearest_hospital']}. "
+            f"అంబులెన్స్ సుమారు {alert['ambulance_eta_mins']} నిమిషాల్లో వస్తుంది."
+        )
+    elif language == "Hindi":
+        spoken = (
+            f"{city} में आपातकालीन अलर्ट सक्रिय हो गया है। निकटतम अस्पताल {alert['nearest_hospital']} है। "
+            f"एम्बुलेंस लगभग {alert['ambulance_eta_mins']} मिनट में पहुंचेगी।"
+        )
+    else:
+        spoken = (
+            f"Emergency alert activated in {city}! Nearest hospital is {alert['nearest_hospital']}. "
+            f"Ambulance estimated arrival is {alert['ambulance_eta_mins']} minutes."
+        )
     speak_text(spoken, language)
 
 if st.session_state.active_alert:
-    render_alert_details(st.session_state.active_alert, med_id, show_ambulance_tracker=True)
+    render_alert_details(st.session_state.active_alert, med_id, language=language, show_ambulance_tracker=True)
 
 st.markdown("---")
 
-tab1, tab2 = st.tabs(["🚨 Crash & 3rd-Person Emergency", "🩺 Health Friend (Voice + Text)"])
+tab1, tab2 = st.tabs(["🚨 Crash & 3rd-Person Emergency", "🩺 Health Friend (Voice Only)"])
 
 with tab1:
-    st.subheader("Car Crash / Jerk Detection & 10s Check")
+    st.subheader("Car Crash / Jerk Detection & Consciousness Check")
     st.write(
-        "If a sudden impact happens anywhere in India, VoxCare asks 'Are you okay?' "
-        "With no response in 10 seconds, emergency dispatch details prepare for Family, Police, Ambulance, and Hospital."
+        "If a sudden crash/jerk happens anywhere in India, VoxCare asks: 'Are you okay?' "
+        "If unconscious or no reply in 10 seconds, auto emergency alerts prepare for Family, Police, Ambulance, and Hospital."
     )
 
     if st.button("💥 Simulate Car Jerk / Crash (10s 'Are You Okay?' Check)"):
         st.session_state.crash_check_pending = True
-        speak_text("Sudden impact detected! Are you okay? Respond within 10 seconds.", language)
+        if language == "Telugu":
+            speak_text("అకస్మాత్తుగా కుదుపు వచ్చింది! మీరు క్షేమంగా ఉన్నారా? 10 సెకన్లలో స్పందించండి.", language)
+        elif language == "Hindi":
+            speak_text("अचानक झटका लगा है! क्या आप ठीक हैं? 10 सेकंड में जवाब दें।", language)
+        else:
+            speak_text("Sudden impact detected! Are you okay? Respond within 10 seconds.", language)
 
     if st.session_state.crash_check_pending:
         st.warning("Are you okay? Checking response over 10 seconds...")
@@ -235,72 +322,99 @@ with tab1:
             city,
             live_lat,
             live_lon,
+            language,
         )
         st.session_state.active_alert = alert
-        unconscious_msg = (
-            f"No response in 10 seconds. Emergency mode activated in {city} for "
-            f"{alert['nearest_hospital']}."
-        )
+        if language == "Telugu":
+            unconscious_msg = f"10 సెకన్లలో స్పందన లేదు. {city} లో అత్యవసర సహాయం సిద్ధం చేయబడింది."
+        elif language == "Hindi":
+            unconscious_msg = f"10 सेकंड में कोई प्रतिक्रिया नहीं मिली। {city} में आपातकालीन सहायता तैयार की गई है।"
+        else:
+            unconscious_msg = f"No response in 10 seconds. Emergency alert triggered in {city}."
         speak_text(unconscious_msg, language)
         st.rerun()
 
-    audio = st.audio_input("Speak Here - Voice Emergency (Say HELP / Accident)")
-    if audio is not None:
-        st.success("Voice recorded! Tap 'Trigger Voice / Conscious Emergency' below.")
+    spoken_emerg = voice_to_text_widget(
+        "🎙️ Tap & Speak Emergency (Voice Only)",
+        language,
+        "emerg",
+    )
+    fallback_emerg_audio = st.audio_input("Fallback Audio Recorder (If Browser Mic Not Supported)")
 
-    voice_text = st.text_input("Or Type Spoken Emergency Message (e.g., HELP / Accident)")
-    if st.button("🚨 Trigger Voice / Conscious Emergency"):
-        is_kw = check_voice(voice_text)
-        reason = f"Voice Alert ({voice_text})" if voice_text else "Voice Mic Emergency Triggered"
-        if is_kw:
-            reason = f"Urgent Keyword Detected ({voice_text})"
-        alert = create_emergency_alert(data, reason, city, live_lat, live_lon)
+    if spoken_emerg and spoken_emerg != st.session_state.last_processed_emerg_voice:
+        st.session_state.last_processed_emerg_voice = spoken_emerg
+        is_kw = check_voice(spoken_emerg)
+        reason = f"Urgent Voice Keyword ({spoken_emerg})" if is_kw else f"Voice Alert ({spoken_emerg})"
+        alert = create_emergency_alert(data, reason, city, live_lat, live_lon, language)
         st.session_state.active_alert = alert
-        spoken = (
-            f"Emergency details ready for {city}. Nearest hospital is {alert['nearest_hospital']}, "
-            f"{alert['distance']} kilometers away."
-        )
+        if language == "Telugu":
+            spoken = f"{city} లో సహాయం సిద్ధమవుతోంది. అంబులెన్స్ సుమారు {alert['ambulance_eta_mins']} నిమిషాల్లో వస్తుంది."
+        elif language == "Hindi":
+            spoken = f"{city} में सहायता तैयार की जा रही है। एम्बुलेंस लगभग {alert['ambulance_eta_mins']} मिनट में पहुंचेगी।"
+        else:
+            spoken = f"Help is being coordinated in {city}. Ambulance ETA is {alert['ambulance_eta_mins']} minutes."
         speak_text(spoken, language)
         st.rerun()
 
+    if fallback_emerg_audio is not None and not spoken_emerg:
+        if st.button("🚨 Trigger Emergency From Recorded Audio"):
+            alert = create_emergency_alert(data, "Voice Audio Emergency", city, live_lat, live_lon, language)
+            st.session_state.active_alert = alert
+            speak_text(alert["alert_message"], language)
+            st.rerun()
+
 with tab2:
-    st.subheader("Health Friend - Talk & Read Together")
-    st.write("Ask any health topic—get both spoken voice-over and clear text on screen.")
+    st.subheader("Health Friend - Voice Only")
+    st.write("Speak your health problem using the mic—it auto-transcribes and replies with both text and voice.")
 
-    health_audio = st.audio_input("Speak Your Health Question (Voice Input)")
-    if health_audio is not None:
-        st.info("Voice recorded! Enter or review your health question below and tap Ask Health Friend.")
-
-    symptom = st.text_input(
-        "Ask any health question (fever, headache, sleep, diet, sugar, BP, cold, OP booking, medical certificate)"
+    spoken_health = voice_to_text_widget(
+        "🎙️ Tap & Speak Your Health Question (Voice Only)",
+        language,
+        "health",
     )
+    fallback_health_audio = st.audio_input("Fallback Audio Recorder (If Browser Mic Not Supported)")
 
-    if st.button("💬 Ask Health Friend (Text + Voice)"):
-        question_text = (symptom or "").strip()
-        if not question_text and health_audio is not None:
-            question_text = "Voice health question recorded"
-        reply = health_assistant(question_text, data, language)
+    if spoken_health and spoken_health != st.session_state.last_processed_health_voice:
+        st.session_state.last_processed_health_voice = spoken_health
+        reply = health_assistant(spoken_health, data, language)
         st.session_state.chat_history.append({
-            "you": question_text if question_text else "(Empty prompt)",
+            "you": spoken_health,
             "friend": reply,
         })
+        st.success(reply)
         speak_text(reply, language)
 
-    for item in reversed(st.session_state.chat_history[-5:]):
-        st.markdown(
-            f"""
-            <div class="chat-card">
-                <div style="font-size: 13px; color: #64748B;"><b>You:</b> {item['you']}</div>
-                <div style="font-size: 15px; color: #0F172A; margin-top: 6px;"><b>VoxCare Friend:</b> {item['friend']}</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+    if fallback_health_audio is not None and not spoken_health:
+        if st.button("🔊 Respond to Recorded Health Audio"):
+            reply = health_assistant("general health checkup and care", data, language)
+            st.session_state.chat_history.append({
+                "you": "Recorded voice health question",
+                "friend": reply,
+            })
+            st.success(reply)
+            speak_text(reply, language)
 
-    med = st.text_input("Medicine Name for Reminder")
-    med_time = st.text_input("Reminder Time (e.g., 8:00 AM)")
-    if st.button("⏰ Set Medicine Reminder"):
-        reminder_msg = medicine_reminder(med, med_time)
+    if st.session_state.chat_history:
+        st.markdown("**Recent Conversation:**")
+        for item in reversed(st.session_state.chat_history[-5:]):
+            st.markdown(
+                f"""
+                <div class="chat-card">
+                    <div><b>You:</b> {item['you']}</div>
+                    <div style="margin-top:6px;"><b>VoxCare Friend:</b> {item['friend']}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+    st.markdown("**Voice Medicine Reminder:**")
+    spoken_med = voice_to_text_widget(
+        "🎙️ Speak Medicine Name & Time (e.g., Paracetamol 8 AM)",
+        language,
+        "med",
+    )
+    if spoken_med:
+        reminder_msg = medicine_reminder(spoken_med, "", language)
         st.info(reminder_msg)
         speak_text(reminder_msg, language)
 
@@ -311,7 +425,12 @@ with tab2:
     st.markdown("**Upload Medical Report (PDF / Photo):**")
     report = st.file_uploader("Upload Report", type=["pdf", "jpg", "png"])
     if report:
-        msg_rep = "Report uploaded. Carry it with OPD slip to the doctor, or request a signed PDF on WhatsApp/Email to share."
+        if language == "Telugu":
+            msg_rep = "రిపోర్ట్ అప్‌లోడ్ అయింది. డాక్టర్‌ను కలిసేటప్పుడు ఒరిజినల్ రిపోర్ట్ మరియు OPD స్లిప్ వెంట తీసుకెళ్ళండి."
+        elif language == "Hindi":
+            msg_rep = "रिपोर्ट अपलोड हो गई है। डॉक्टर से मिलते समय रिपोर्ट और OPD पर्ची साथ रखें।"
+        else:
+            msg_rep = "Report uploaded. Carry it with OPD slip to the doctor, or request a signed PDF on WhatsApp/Email to share."
         st.success(msg_rep)
         speak_text(msg_rep, language)
 
