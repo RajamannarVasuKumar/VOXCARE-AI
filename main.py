@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import time
 import requests
@@ -252,6 +253,50 @@ ABOUT_EMERGENCY_HTML = """
 """
 
 
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    earth_radius_km = 6371.0
+    d_lat = math.radians(lat2 - lat1)
+    d_lon = math.radians(lon2 - lon1)
+    a = (
+        math.sin(d_lat / 2) ** 2
+        + math.cos(math.radians(lat1))
+        * math.cos(math.radians(lat2))
+        * math.sin(d_lon / 2) ** 2
+    )
+    return round(earth_radius_km * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a)), 2)
+
+
+def get_sorted_hospitals(
+    hospitals: list[dict],
+    ref_lat: float,
+    ref_lon: float,
+    location_mode: str = "Use My GPS Location",
+    selected_city: str | None = None,
+) -> list[dict]:
+    pool = hospitals or []
+    if location_mode == "Select City" and selected_city:
+        city_key = selected_city.split(",")[0].strip().lower()
+        filtered = [h for h in pool if city_key in str(h.get("city", "")).lower()]
+        if filtered:
+            pool = filtered
+
+    ranked = []
+    for h in pool:
+        if "lat" in h and "lon" in h:
+            try:
+                h_lat = float(h["lat"])
+                h_lon = float(h["lon"])
+                dist = haversine_km(ref_lat, ref_lon, h_lat, h_lon)
+                item = dict(h)
+                item["distance_km"] = dist
+                ranked.append(item)
+            except (TypeError, ValueError):
+                continue
+
+    ranked.sort(key=lambda x: x["distance_km"])
+    return ranked
+
+
 def transcribe_with_wispr_flow(audio_bytes, language: str = "English"):
     api_key = WISPR_FLOW_API_KEY or os.getenv("WISPR_FLOW_API_KEY")
     if not api_key or not audio_bytes:
@@ -499,7 +544,40 @@ def get_live_gps():
     return None, None
 
 
-def trigger_emergency_now(data: dict, reason: str, city: str, lat, lon, language: str):
+def get_reference_coords(
+    data: dict,
+    live_lat: float | None,
+    live_lon: float | None,
+    location_mode: str,
+    city: str,
+) -> tuple[float, float, str]:
+    if location_mode == "Use My GPS Location" and live_lat is not None and live_lon is not None:
+        return live_lat, live_lon, f"Live GPS ({live_lat:.6f}, {live_lon:.6f})"
+
+    if city in INDIA_CITIES:
+        c_lat, c_lon = INDIA_CITIES[city]
+        return c_lat, c_lon, city
+
+    city_key = (city or "").split(",")[0].strip().lower()
+    for h in data.get("hospitals", []):
+        if city_key and city_key in str(h.get("city", "")).lower() and "lat" in h and "lon" in h:
+            return float(h["lat"]), float(h["lon"]), city
+
+    if live_lat is not None and live_lon is not None:
+        return live_lat, live_lon, f"Live GPS ({live_lat:.6f}, {live_lon:.6f})"
+
+    return 17.3850, 78.4867, city or "Hyderabad, TS"
+
+
+def trigger_emergency_now(
+    data: dict,
+    reason: str,
+    city: str,
+    lat,
+    lon,
+    language: str,
+    sorted_hospitals: list[dict] | None = None,
+):
     try:
         alert = create_emergency_alert(data, reason, city, lat, lon, language)
     except TypeError:
@@ -515,16 +593,21 @@ def trigger_emergency_now(data: dict, reason: str, city: str, lat, lon, language
         maps_url = alert.get("live_location_link") or f"https://maps.google.com/?q={city},India"
         gps_text = alert.get("accident_location") or city
 
+    nearest = sorted_hospitals[0] if sorted_hospitals else None
+
     alert["live_location_link"] = maps_url
     alert["gps_display"] = gps_text
-    alert.setdefault("nearest_hospital", f"Nearest Trauma & Emergency Hospital ({city})")
-    alert.setdefault("distance", "Nearby")
-    alert.setdefault("police_station", f"Nearest Police Control ({city}) — Dial 112")
-    alert.setdefault("ambulance_status", "108 Ambulance Dispatch Ready")
-    alert.setdefault("doctor_available", "24x7 Duty Medical Officer")
-    alert.setdefault("ambulance_eta_mins", 6)
-    alert.setdefault("icu_beds", "Available")
-    alert.setdefault("blood_o_plus", "Check / Available")
+    if nearest:
+        alert["nearest_hospital"] = nearest.get("name", f"Nearest Hospital ({city})")
+        alert["distance"] = f"{nearest.get('distance_km', 0)} KM"
+        alert["police_station"] = nearest.get("police_station", f"Nearest Police Control ({city}) — Dial 112")
+        alert["ambulance_status"] = nearest.get("ambulance", f"108 - Arrives in {nearest.get('ambulance_eta_mins', 6)} min")
+        alert["doctor_available"] = nearest.get("doctor_available", "24x7 Duty Medical Officer")
+        alert["ambulance_eta_mins"] = nearest.get("ambulance_eta_mins", 6)
+        alert["icu_beds"] = nearest.get("icu_beds", "Available")
+        blood_bank = nearest.get("blood_bank", {})
+        alert["blood_o_plus"] = blood_bank.get("O+", "Check / Available") if isinstance(blood_bank, dict) else "Check / Available"
+
     alert.setdefault("maps_link", maps_url)
     alert.setdefault("ambulance_link", maps_url)
     alert.setdefault("police_link", maps_url)
@@ -555,7 +638,7 @@ def start_are_you_okay_check(language: str):
         speak_text("Are you okay? Please respond within 10 seconds.", language)
 
 
-def render_emergency_dispatch_panel(alert: dict, med_id: dict):
+def render_emergency_dispatch_panel(alert: dict, med_id: dict, sorted_hospitals: list[dict] | None = None):
     st.error("🚨 EMERGENCY DISPATCH ACTIVE — LIVE LOCATION & HELPLINES READY")
     st.write(f"**Live GPS:** {alert.get('gps_display')}")
     st.write(f"**Google Maps Link:** {alert['live_location_link']}")
@@ -586,6 +669,14 @@ def render_emergency_dispatch_panel(alert: dict, med_id: dict):
     c2.metric("Blood O+", alert["blood_o_plus"])
     c3.metric("ETA", f"~{eta}m")
 
+    if sorted_hospitals:
+        st.markdown("### Sorted Nearest Hospitals")
+        for idx, h in enumerate(sorted_hospitals[:5], start=1):
+            st.write(
+                f"{idx}. **{h.get('name', 'Hospital')}** ({h.get('city', '')}) — "
+                f"**{h.get('distance_km', 'N/A')} KM** | ICU: {h.get('icu_beds', 'N/A')} | OP Fee: ₹{h.get('op_fee', 'N/A')}"
+            )
+
     if med_id:
         st.info(
             f"Medical ID — Blood: {med_id.get('blood_group', 'O+')} | "
@@ -602,7 +693,13 @@ def render_emergency_dispatch_panel(alert: dict, med_id: dict):
             )
 
 
-def build_health_response(user_query: str, data: dict, language: str, city: str) -> str:
+def build_health_response(
+    user_query: str,
+    data: dict,
+    language: str,
+    city: str,
+    sorted_hospitals: list[dict] | None = None,
+) -> str:
     q_low = user_query.lower()
     if any(k in q_low for k in ["remind", "reminder", "tablet", "pill", "medicine", "mg", "am", "pm"]):
         try:
@@ -616,12 +713,13 @@ def build_health_response(user_query: str, data: dict, language: str, city: str)
         base_reply = health_assistant(user_query, data)
 
     if any(k in q_low for k in ["hospital", "affordable", "clinic", "doctor", "fee", "op"]):
-        hospitals = data.get("hospitals", [])
+        hospitals = sorted_hospitals or data.get("hospitals", [])
         if hospitals:
             hosp_lines = []
             for h in hospitals[:3]:
+                dist_part = f"{h['distance_km']} KM, " if "distance_km" in h else ""
                 hosp_lines.append(
-                    f"{h.get('name', 'Hospital')} ({h.get('city', city)}, OP ₹{h.get('op_fee', 'N/A')}, Beds: {h.get('beds_available', 'N/A')})"
+                    f"{h.get('name', 'Hospital')} ({h.get('city', city)}, {dist_part}OP ₹{h.get('op_fee', 'N/A')}, Beds: {h.get('beds_available', 'N/A')})"
                 )
             return f"{base_reply}\n\nNearby Affordable Hospitals: " + " | ".join(hosp_lines)
 
@@ -632,8 +730,10 @@ if "screen" not in st.session_state:
     st.session_state.screen = "home"
 if "language" not in st.session_state:
     st.session_state.language = "English"
+if "location_mode" not in st.session_state:
+    st.session_state.location_mode = "Use My GPS Location"
 if "city" not in st.session_state:
-    st.session_state.city = "Hyderabad"
+    st.session_state.city = "Hyderabad, TS"
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = []
 if "active_alert" not in st.session_state:
@@ -654,6 +754,21 @@ med_id = data.get("medical_id", {}) if isinstance(data, dict) else {}
 
 sync_gps_and_sensors_widget(st.session_state.language)
 live_lat, live_lon = get_live_gps()
+ref_lat, ref_lon, ref_label = get_reference_coords(
+    data,
+    live_lat,
+    live_lon,
+    st.session_state.location_mode,
+    st.session_state.city,
+)
+sorted_hospitals = get_sorted_hospitals(
+    data.get("hospitals", []),
+    ref_lat,
+    ref_lon,
+    st.session_state.location_mode,
+    st.session_state.city,
+)
+nearest_hospital = sorted_hospitals[0] if sorted_hospitals else None
 
 crash_flag = st.query_params.get("vc_crash")
 if isinstance(crash_flag, list):
@@ -703,10 +818,16 @@ if st.session_state.screen == "home":
     else:
         gps_line = "<b>Live GPS:</b> Fetching location..."
 
+    nearest_line = (
+        f"<br><b>Nearest Hospital:</b> {nearest_hospital['name']} ({nearest_hospital['distance_km']} KM)"
+        if nearest_hospital
+        else ""
+    )
+
     st.markdown(
         f"""
         <div class="vc-gps-box">
-            {gps_line} &nbsp;|&nbsp; <b>City:</b> {st.session_state.city}
+            {gps_line} &nbsp;|&nbsp; <b>City:</b> {st.session_state.city}{nearest_line}
         </div>
         """,
         unsafe_allow_html=True,
@@ -720,25 +841,35 @@ if st.session_state.screen == "home":
         key="home_lang_select",
     )
 
-    city_choices = list(INDIA_CITIES.keys()) + ["Other Indian City"]
-    current_city_idx = city_choices.index(st.session_state.city) if st.session_state.city in city_choices else 0
-    chosen_city = st.selectbox(
-        "Select Your City in India",
-        city_choices,
-        index=current_city_idx,
-        key="home_city_select",
+    mode_options = ["Use My GPS Location", "Select City"]
+    st.session_state.location_mode = st.radio(
+        "Location Mode",
+        mode_options,
+        index=mode_options.index(st.session_state.location_mode) if st.session_state.location_mode in mode_options else 0,
+        horizontal=True,
+        key="home_location_mode",
     )
-    if chosen_city == "Other Indian City":
-        typed_city = st.text_input(
-            "Enter Your City in India",
-            value="",
-            placeholder="e.g., Guntur, Vijayawada, Kochi",
-            key="home_custom_city",
+
+    if st.session_state.location_mode == "Select City":
+        city_choices = list(INDIA_CITIES.keys()) + ["Other Indian City"]
+        current_city_idx = city_choices.index(st.session_state.city) if st.session_state.city in city_choices else 0
+        chosen_city = st.selectbox(
+            "Select Your City in India",
+            city_choices,
+            index=current_city_idx,
+            key="home_city_select",
         )
-        if typed_city.strip():
-            st.session_state.city = typed_city.strip()
-    else:
-        st.session_state.city = chosen_city
+        if chosen_city == "Other Indian City":
+            typed_city = st.text_input(
+                "Enter Your City in India",
+                value="",
+                placeholder="e.g., Guntur, Vijayawada, Kochi",
+                key="home_custom_city",
+            )
+            if typed_city.strip():
+                st.session_state.city = typed_city.strip()
+        else:
+            st.session_state.city = chosen_city
 
     st.markdown('<div class="emergency-big-btn">', unsafe_allow_html=True)
     if st.button("EMERGENCY", key="btn_go_emergency"):
@@ -825,68 +956,74 @@ elif st.session_state.screen == "health":
                 f"from this report and I will explain them clearly and suggest nearby affordable hospitals in {st.session_state.city}."
             )
             st.session_state.chat_history.append(
-                {
-                    "user": user_upload_msg,
-                    "ai": ai_upload_reply,
-                    "is_voice": False,
-                }
+                {"user": user_upload_msg, "ai": ai_upload_reply, "is_voice": False}
             )
             speak_text(ai_upload_reply, st.session_state.language)
             st.rerun()
 
-    plus_col, text_col, mic_col, send_col = st.columns([0.8, 3.6, 1.3, 1.1])
-    with plus_col:
-        if st.button("➕", key="btn_plus_attach", help="Attach medical report or file"):
+    col_plus, col_inp, col_mic, col_send = st.columns([0.9, 4.3, 1.3, 1.3])
+    with col_plus:
+        if st.button("+", key="health_plus_btn"):
             st.session_state.show_plus_upload = not st.session_state.show_plus_upload
             st.rerun()
-    with text_col:
-        typed_prompt = st.text_input(
-            "Message",
-            placeholder="Ask health question, medicine, or hospitals...",
+    with col_inp:
+        typed_query = st.text_input(
+            "Health message",
+            placeholder="Ask about symptoms, medicines, reminders, or hospitals...",
             label_visibility="collapsed",
-            key="health_bottom_input",
+            key="health_text_input",
         )
-    with mic_col:
-        wf_spoken = wispr_flow_mic_compact(st.session_state.language, "health_chat")
-    with send_col:
-        send_clicked = st.button("Send", key="btn_health_send")
+    with col_mic:
+        voice_query = wispr_flow_mic_compact(st.session_state.language, "health_mic")
+    with col_send:
+        send_clicked = st.button("Send", key="health_send_btn")
 
-    final_user_msg = ""
+    submitted_text = ""
     from_voice = False
-    if wf_spoken:
-        final_user_msg = wf_spoken
+    if voice_query:
+        submitted_text = voice_query
         from_voice = True
-    elif send_clicked and typed_prompt.strip():
-        final_user_msg = typed_prompt.strip()
+    elif send_clicked and typed_query.strip():
+        submitted_text = typed_query.strip()
         from_voice = False
 
-    if final_user_msg:
-        ai_reply = build_health_response(
-            final_user_msg,
-            data,
-            st.session_state.language,
-            st.session_state.city,
-        )
-        st.session_state.chat_history.append(
-            {
-                "user": final_user_msg,
-                "ai": ai_reply,
-                "is_voice": from_voice,
-            }
-        )
-        speak_text(ai_reply, st.session_state.language)
-        st.rerun()
+    if submitted_text:
+        if check_voice(submitted_text):
+            st.session_state.screen = "emergency"
+            trigger_emergency_now(
+                data,
+                f"Voice Emergency Keyword: {submitted_text}",
+                st.session_state.city,
+                ref_lat,
+                ref_lon,
+                st.session_state.language,
+                sorted_hospitals,
+            )
+            st.rerun()
+        else:
+            ai_reply = build_health_response(
+                submitted_text,
+                data,
+                st.session_state.language,
+                st.session_state.city,
+                sorted_hospitals,
+            )
+            st.session_state.chat_history.append(
+                {"user": submitted_text, "ai": ai_reply, "is_voice": from_voice}
+            )
+            speak_text(ai_reply, st.session_state.language)
+            st.rerun()
 
     st.markdown('<div class="vc-footer">Built by RAJAMANNAR VASU KUMAR</div>', unsafe_allow_html=True)
 
 
 # ==============================================================================
-# SCREEN 3 — EMERGENCY PAGE
+# SCREEN 3 — EMERGENCY SYSTEM PAGE
 # ==============================================================================
 elif st.session_state.screen == "emergency":
     top_l, top_r = st.columns([3, 1])
     with top_l:
-        st.markdown("## 🚨 EMERGENCY")
+        st.markdown("## EMERGENCY SYSTEM")
     with top_r:
         if st.button("← Home", key="emerg_back_home"):
             st.session_state.screen = "home"
@@ -895,7 +1032,7 @@ elif st.session_state.screen == "emergency":
     st.markdown(
         f"""
         <div class="vc-about-box">
-            <h4 style="margin-top:0; margin-bottom:6px;">About Emergency</h4>
+            <h4 style="margin-top:0; margin-bottom:6px;">About Emergency System</h4>
             {ABOUT_EMERGENCY_HTML}
             <div style="margin-top:8px; font-size:12px; font-weight:700; color:#DC2626;">{POWERED_BY_LABEL}</div>
         </div>
@@ -903,75 +1040,68 @@ elif st.session_state.screen == "emergency":
         unsafe_allow_html=True,
     )
 
-    if live_lat is not None and live_lon is not None:
-        st.markdown(
-            f'<div class="vc-gps-box"><b>Live GPS:</b> {live_lat:.6f}, {live_lon:.6f} '
-            f'(<a href="https://maps.google.com/?q={live_lat},{live_lon}" target="_blank">Google Maps</a>)</div>',
-            unsafe_allow_html=True,
-        )
-    else:
-        st.markdown('<div class="vc-gps-box"><b>Live GPS:</b> Fetching location...</div>', unsafe_allow_html=True)
+    if st.session_state.alert_cancelled_msg:
+        st.success(st.session_state.alert_cancelled_msg)
 
     st.markdown('<div class="emergency-big-btn">', unsafe_allow_html=True)
-    if st.button("I AM IN EMERGENCY - HELP", key="btn_i_am_in_emergency_help"):
+    if st.button("I AM IN EMERGENCY - HELP", key="btn_conscious_help"):
         trigger_emergency_now(
             data,
-            "Direct HELP Button Pressed",
+            "Conscious Emergency - HELP Button",
             st.session_state.city,
-            live_lat,
-            live_lon,
+            ref_lat,
+            ref_lon,
             st.session_state.language,
+            sorted_hospitals,
         )
         st.rerun()
     st.markdown("</div>", unsafe_allow_html=True)
 
-    if st.button("Test Sensor - Simulate Jerk (For Judges Demo)", key="btn_test_sensor_jerk_demo"):
+    if st.button("Test Sensor - Simulate Jerk (For Judges Demo)", key="btn_sim_jerk"):
         start_are_you_okay_check(st.session_state.language)
         st.rerun()
 
     if st.session_state.countdown_active:
-        elapsed = time.time() - st.session_state.countdown_start
-        remaining = max(0, 10 - int(elapsed))
+        elapsed = time.time() - float(st.session_state.countdown_start or time.time())
+        remaining = max(0, int(10 - elapsed))
+        st.warning(f"Are you okay? No-response countdown: {remaining} seconds remaining.")
 
-        st.warning(f"### Are You Okay? — {remaining}s remaining")
         ok_col, help_col = st.columns(2)
         with ok_col:
-            if st.button("I AM OK", key="btn_i_am_ok"):
+            if st.button("Yes, I am okay", key="btn_yes_okay"):
                 st.session_state.countdown_active = False
-                st.session_state.active_alert = None
                 st.session_state.alert_cancelled_msg = "You are safe, alert cancelled"
                 speak_text("You are safe, alert cancelled", st.session_state.language)
                 st.rerun()
         with help_col:
-            if st.button("I NEED HELP", key="btn_i_need_help_now"):
+            if st.button("Send Help Now", key="btn_send_help_now"):
                 trigger_emergency_now(
                     data,
-                    "Confirmed I NEED HELP during Are You Okay check",
+                    "Unconscious / No Response - Immediate Help",
                     st.session_state.city,
-                    live_lat,
-                    live_lon,
+                    ref_lat,
+                    ref_lon,
                     st.session_state.language,
+                    sorted_hospitals,
                 )
                 st.rerun()
 
         if remaining <= 0:
             trigger_emergency_now(
                 data,
-                "No response in 10 seconds after Are You Okay check",
+                "Unconscious / No Response After 10s Check",
                 st.session_state.city,
-                live_lat,
-                live_lon,
+                ref_lat,
+                ref_lon,
                 st.session_state.language,
+                sorted_hospitals,
             )
             st.rerun()
         else:
             time.sleep(1)
             st.rerun()
 
-    if st.session_state.alert_cancelled_msg:
-        st.success(st.session_state.alert_cancelled_msg)
-
     if st.session_state.active_alert:
-        render_emergency_dispatch_panel(st.session_state.active_alert, med_id)
+        render_emergency_dispatch_panel(st.session_state.active_alert, med_id, sorted_hospitals)
 
     st.markdown('<div class="vc-footer">Built by RAJAMANNAR VASU KUMAR</div>', unsafe_allow_html=True)
