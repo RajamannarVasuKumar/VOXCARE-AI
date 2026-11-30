@@ -9,10 +9,14 @@
     {
       "name": "Guntur Government General Hospital",
       "city": "Guntur, AP",
-      "distance_km": 2.1,
+      "lat": 16.3008,
+      "lon": 80.4428,
       "icu_beds": 12,
       "beds_available": 25,
-      "blood_bank": {"O+": 8, "A+": 5},
+      "blood_bank": {
+        "O+": 8,
+        "A+": 5
+      },
       "police_station": "Guntur Arundelpet PS - 1.2 KM",
       "ambulance": "108 - Arrives in 5 min",
       "ambulance_eta_mins": 5,
@@ -23,10 +27,14 @@
     {
       "name": "NRI General Hospital, Guntur",
       "city": "Guntur, AP",
-      "distance_km": 4.5,
+      "lat": 16.3406,
+      "lon": 80.4735,
       "icu_beds": 8,
       "beds_available": 15,
-      "blood_bank": {"O+": 4, "B+": 6},
+      "blood_bank": {
+        "O+": 4,
+        "B+": 6
+      },
       "police_station": "Guntur Nagarampalem PS - 2.0 KM",
       "ambulance": "108 - Arrives in 8 min",
       "ambulance_eta_mins": 8,
@@ -37,10 +45,14 @@
     {
       "name": "Apollo Hospital, Hyderabad",
       "city": "Hyderabad, Telangana",
-      "distance_km": 3.0,
+      "lat": 17.4156,
+      "lon": 78.4126,
       "icu_beds": 20,
       "beds_available": 30,
-      "blood_bank": {"O+": 12, "A+": 8},
+      "blood_bank": {
+        "O+": 12,
+        "A+": 8
+      },
       "police_station": "Hyderabad Jubilee Hills PS - 1.5 KM",
       "ambulance": "108 - Arrives in 6 min",
       "ambulance_eta_mins": 6,
@@ -51,10 +63,14 @@
     {
       "name": "AIIMS, Delhi",
       "city": "Delhi",
-      "distance_km": 2.5,
+      "lat": 28.5672,
+      "lon": 77.2100,
       "icu_beds": 30,
       "beds_available": 40,
-      "blood_bank": {"O+": 20, "B+": 10},
+      "blood_bank": {
+        "O+": 20,
+        "B+": 10
+      },
       "police_station": "Delhi Ansari Nagar PS - 1.0 KM",
       "ambulance": "108 - Arrives in 5 min",
       "ambulance_eta_mins": 5,
@@ -65,10 +81,14 @@
     {
       "name": "Manipal Hospital, Bengaluru",
       "city": "Bengaluru, Karnataka",
-      "distance_km": 4.0,
+      "lat": 12.9585,
+      "lon": 77.6485,
       "icu_beds": 15,
       "beds_available": 20,
-      "blood_bank": {"O+": 10, "AB+": 5},
+      "blood_bank": {
+        "O+": 10,
+        "AB+": 5
+      },
       "police_station": "Bengaluru HAL PS - 2.0 KM",
       "ambulance": "108 - Arrives in 7 min",
       "ambulance_eta_mins": 7,
@@ -79,10 +99,14 @@
     {
       "name": "Kokilaben Hospital, Mumbai",
       "city": "Mumbai, Maharashtra",
-      "distance_km": 3.5,
+      "lat": 19.1310,
+      "lon": 72.8257,
       "icu_beds": 18,
       "beds_available": 22,
-      "blood_bank": {"O+": 9, "A+": 6},
+      "blood_bank": {
+        "O+": 9,
+        "A+": 6
+      },
       "police_station": "Mumbai Andheri PS - 1.8 KM",
       "ambulance": "108 - Arrives in 6 min",
       "ambulance_eta_mins": 6,
@@ -93,10 +117,14 @@
     {
       "name": "Apollo Hospital, Chennai",
       "city": "Chennai, Tamil Nadu",
-      "distance_km": 2.8,
+      "lat": 13.0631,
+      "lon": 80.2581,
       "icu_beds": 16,
       "beds_available": 18,
-      "blood_bank": {"O+": 11, "B+": 7},
+      "blood_bank": {
+        "O+": 11,
+        "B+": 7
+      },
       "police_station": "Chennai Greams Road PS - 1.2 KM",
       "ambulance": "108 - Arrives in 5 min",
       "ambulance_eta_mins": 5,
@@ -107,10 +135,14 @@
     {
       "name": "Manipal Hospital, Vijayawada",
       "city": "Vijayawada, AP",
-      "distance_km": 3.2,
+      "lat": 16.5062,
+      "lon": 80.6480,
       "icu_beds": 10,
       "beds_available": 12,
-      "blood_bank": {"O+": 7, "O-": 3},
+      "blood_bank": {
+        "O+": 7,
+        "O-": 3
+      },
       "police_station": "Vijayawada Benz Circle PS - 1.5 KM",
       "ambulance": "108 - Arrives in 6 min",
       "ambulance_eta_mins": 6,
@@ -121,10 +153,14 @@
     {
       "name": "King George Hospital (KGH), Visakhapatnam",
       "city": "Visakhapatnam, AP",
-      "distance_km": 2.6,
+      "lat": 17.7086,
+      "lon": 83.3055,
       "icu_beds": 14,
       "beds_available": 24,
-      "blood_bank": {"O+": 9, "A+": 6},
+      "blood_bank": {
+        "O+": 9,
+        "A+": 6
+      },
       "police_station": "Visakhapatnam Maharanipeta PS - 1.3 KM",
       "ambulance": "108 - Arrives in 6 min",
       "ambulance_eta_mins": 6,
@@ -135,10 +171,14 @@
     {
       "name": "SSKM / IPGMER Hospital, Kolkata",
       "city": "Kolkata, West Bengal",
-      "distance_km": 3.1,
+      "lat": 22.5411,
+      "lon": 88.3426,
       "icu_beds": 16,
       "beds_available": 22,
-      "blood_bank": {"O+": 11, "B+": 7},
+      "blood_bank": {
+        "O+": 11,
+        "B+": 7
+      },
       "police_station": "Kolkata Bhowanipore PS - 1.4 KM",
       "ambulance": "108 - Arrives in 7 min",
       "ambulance_eta_mins": 7,
@@ -149,10 +189,14 @@
     {
       "name": "Ruby Hall Clinic, Pune",
       "city": "Pune, Maharashtra",
-      "distance_km": 2.9,
+      "lat": 18.5335,
+      "lon": 73.8794,
       "icu_beds": 12,
       "beds_available": 19,
-      "blood_bank": {"O+": 8, "A+": 5},
+      "blood_bank": {
+        "O+": 8,
+        "A+": 5
+      },
       "police_station": "Pune Koregaon Park PS - 1.6 KM",
       "ambulance": "108 - Arrives in 6 min",
       "ambulance_eta_mins": 6,
@@ -163,10 +207,14 @@
     {
       "name": "Aster Medcity, Kochi",
       "city": "Kochi, Kerala",
-      "distance_km": 3.4,
+      "lat": 10.0870,
+      "lon": 76.3426,
       "icu_beds": 14,
       "beds_available": 21,
-      "blood_bank": {"O+": 10, "O-": 4},
+      "blood_bank": {
+        "O+": 10,
+        "O-": 4
+      },
       "police_station": "Kochi Cheranalloor PS - 1.7 KM",
       "ambulance": "108 - Arrives in 7 min",
       "ambulance_eta_mins": 7,
@@ -176,8 +224,14 @@
     }
   ],
   "family_contacts": [
-    {"name": "Father", "phone": "+91-9000000001"},
-    {"name": "Mother", "phone": "+91-9000000002"}
+    {
+      "name": "Father",
+      "phone": "+91-9000000001"
+    },
+    {
+      "name": "Mother",
+      "phone": "+91-9000000002"
+    }
   ],
   "health_tips": [
     "Walk 30 min daily",
